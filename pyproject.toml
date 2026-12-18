@@ -1,6 +1,6 @@
 [project]
 name = "xingchi-daily"
-version = "1.0.0"
+version = "1.1.0"
 description = "Xingchi daily check-in runner with strict status readback"
 readme = "README.md"
 requires-python = ">=3.9"

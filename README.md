@@ -6,7 +6,7 @@
 
 **星驰 AI 每日签到 · 多账号 · GET/POST 状态回读 · JSONL 结果**
 
-> 当前版本：**v1.0.0**（2026-11-24） · 提交签到后重新 GET，只有 claimed_today=true 才算完成
+> 当前版本：**v1.1.0**（2026-12-18） · 每日签到 + 任务中心（转盘抽奖 / 开盲盒 / 邀请返利转入 / 福利状态）
 
 [简体中文](README.md) · [English](docs/README.en.md) · [繁體中文](docs/README.zh-Hant.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Português (BR)](docs/README.pt-BR.md)
 
@@ -42,9 +42,9 @@
 
 | 维度 | 说明 |
 | :--- | :--- |
-| **做什么** | 使用星驰网页面板令牌读取今日签到状态并在可领取时提交。 |
+| **做什么** | 使用星驰网页面板令牌完成每日签到，并执行任务中心的转盘抽奖、开盲盒、邀请返利转入余额与福利状态查询。 |
 | **输入** | `XINGCHI_TOKENS` 多账号，或 `XINGCHI_TOKEN` 单账号；也支持账号文件。 |
-| **协议** | `GET /api/v1/user/checkin` → `POST` → 再次 `GET`。 |
+| **协议** | 签到 `GET /api/v1/user/checkin` → `POST` → 再次 `GET`；任务中心 `/api/v1/lottery`、`/api/v1/lottery/draw`、`/api/v1/lottery/blind-box`、`/api/v1/lottery/blind-box/open`、`/api/v1/user/aff`、`/api/v1/user/aff/transfer`、`/api/v1/user/welfare`。 |
 | **回读** | 读取 `enabled`、`claimed_today`、`amount` 和累计字段。 |
 | **输出** | 每账号一条 JSON，最后一行 `SUMMARY` JSON。 |
 | **成功判据** | POST 后回读 `claimed_today=true`。 |
@@ -93,6 +93,27 @@ POST 不带请求体。提交后必须重新读取状态，只有 `claimed_today
 
 ---
 
+<a id="task-center"></a>
+## 🎯 任务中心（v1.1.0 新增）
+
+每日签到之外，脚本按顺序完成星驰面板的全部可自动化任务：
+
+| 任务 | 接口 | 行为 |
+| :--- | :--- | :--- |
+| 每日签到 | `GET/POST /api/v1/user/checkin` | 读取状态 → 未签则 POST → 回读确认 `claimed_today=true` |
+| 转盘抽奖 | `GET /api/v1/lottery` + `POST /api/v1/lottery/draw` | 有可用机会且未达今日上限时循环抽奖（默认单次上限 50 次） |
+| 开盲盒 | `GET /api/v1/lottery/blind-box` + `POST /api/v1/lottery/blind-box/open` | 有盲盒时循环开启 |
+| 邀请返利 | `GET /api/v1/user/aff` + `POST /api/v1/user/aff/transfer` | `aff_quota > 0` 时一键转入余额 |
+| 福利状态 | `GET /api/v1/user/welfare` | 只读汇总今日消耗/返利/剩余机会 |
+
+- 任务选择：`--tasks checkin,lottery,blindbox,affiliate,welfare`（默认全部），`--skip-tasks` 跳过指定任务。
+- 环境变量：`XINGCHI_TASKS`、`XINGCHI_SKIP_TASKS`、`XINGCHI_MAX_TASK_LOOPS`（默认 50）。
+- `--query` 只读查询所有任务状态，不发送任何 POST。
+- 每个账号 JSON 新增 `tasks[]`（每项含 `name/status/ok/message/credit`）与 `reward_total`（本次签到 + 抽奖 + 盲盒 + 返利转入的额度合计）。
+- 抽奖/盲盒遇到 `LOTTERY_NO_TICKET`、`LOTTERY_DAILY_LIMIT`、`BLIND_BOX_NO_CHANCE`、`LOTTERY_BUSY` 会中性停止并记录原因，不影响已确认的签到结果。
+
+---
+
 <a id="credentials"></a>
 ## 🔐 凭据与环境变量
 
@@ -113,6 +134,9 @@ POST 不带请求体。提交后必须重新读取状态，只有 `claimed_today
 | `XINGCHI_API_BASE` | 否 | API 根地址，默认 `https://api.xingchiapi.com`。 |
 | `XINGCHI_PROXY` | 否 | HTTP(S) 代理。 |
 | `XINGCHI_WAIT_SECONDS` | 否 | 回读等待秒数，默认 `0.5`。 |
+| `XINGCHI_TASKS` | 否 | 要执行的任务（逗号分隔），默认 `checkin,lottery,blindbox,affiliate,welfare`。 |
+| `XINGCHI_SKIP_TASKS` | 否 | 跳过的任务（逗号分隔）。 |
+| `XINGCHI_MAX_TASK_LOOPS` | 否 | 单账号单次最多抽奖/开盲盒次数，默认 `50`。 |
 | `PUSHPLUS_TOKEN` / `BARK_URL` | 否 | 推送。 |
 | `WECOM_WEBHOOK` / `DINGTALK_WEBHOOK` | 否 | 群机器人。 |
 | `GENERIC_WEBHOOK_URL` | 否 | 通用 JSON webhook。 |
@@ -137,7 +161,7 @@ export XINGCHI_TOKEN='eyJ...'
 python xingchi_daily.py
 ```
 
-常用参数：`--query`、`--only 1,3-4`、`--accounts-file xingchi_accounts.txt`、`--api-base https://api.xingchiapi.com`、`--wait-seconds 0.5`、`--no-notify`。
+常用参数：`--query`、`--only 1,3-4`、`--accounts-file xingchi_accounts.txt`、`--api-base https://api.xingchiapi.com`、`--wait-seconds 0.5`、`--tasks checkin,lottery,blindbox,affiliate,welfare`、`--skip-tasks welfare`、`--max-loops 50`、`--no-notify`。
 
 ---
 
@@ -293,7 +317,7 @@ Xingchi-Daily/
 
 ## 📦 版本与发布
 
-- 当前清单版本：`v1.0.0`，日期 `2026-11-24`。
+- 当前清单版本：`v1.1.0`，日期 `2026-12-18`。
 - 脚本版本与 `xingchi_daily.py` 内的 `VERSION` 保持一致。
 - 更新记录见 [CHANGELOG.md](CHANGELOG.md)，下载入口见 [Releases](https://github.com/L0NE-6/Xingchi-Daily/releases)。
 - Release 徽标由 GitHub 实时生成；如果页面尚未创建对应 Release，以 `CHANGELOG.md` 和仓库提交为准。
