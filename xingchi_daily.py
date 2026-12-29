@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -17,7 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import requests
 
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 PROVIDER = "xingchi"
 API_BASE = "https://api.xingchiapi.com"
 CHECKIN_PATH = "/api/v1/user/checkin"
@@ -28,6 +29,8 @@ BLIND_BOX_OPEN_PATH = "/api/v1/lottery/blind-box/open"
 AFFILIATE_PATH = "/api/v1/user/aff"
 AFFILIATE_TRANSFER_PATH = "/api/v1/user/aff/transfer"
 WELFARE_PATH = "/api/v1/user/welfare"
+PROFILE_PATH = "/api/v1/user/profile"
+REFRESH_PATH = "/api/v1/auth/refresh"
 DEFAULT_TASKS = ("checkin", "lottery", "blindbox", "affiliate", "welfare")
 TASKS_ENV = "XINGCHI_TASKS"
 SKIP_TASKS_ENV = "XINGCHI_SKIP_TASKS"
@@ -73,6 +76,7 @@ class APIError(XingchiError):
 class Account:
     name: str
     token: str
+    refresh: str = ""
 
     @property
     def label(self) -> str:
@@ -222,10 +226,15 @@ def _json_accounts(value: Any) -> List[Account]:
         )
         if not token:
             continue
+        refresh = normalize_token(
+            item.get("refresh")
+            or item.get("refreshToken")
+            or item.get("refresh_token")
+        )
         name = str(
             item.get("name") or item.get("label") or item.get("note") or ""
         ).strip()
-        accounts.append(Account(name=name, token=token))
+        accounts.append(Account(name=name, token=token, refresh=refresh))
     return accounts
 
 
@@ -245,14 +254,21 @@ def parse_accounts(raw: str) -> List[Account]:
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
+            refresh = ""
             if "|" in line:
-                name, token = line.split("|", 1)
+                parts = line.split("|", 2)
+                if len(parts) == 3:
+                    name, token, refresh = parts
+                else:
+                    name, token = parts
             else:
                 name, token = "", line
             normalized = normalize_token(token)
             if not normalized:
                 raise ConfigError("XINGCHI account line %d has no valid token" % line_number)
-            accounts.append(Account(name=name.strip(), token=normalized))
+            accounts.append(
+                Account(name=name.strip(), token=normalized, refresh=normalize_token(refresh))
+            )
 
     deduped: List[Account] = []
     seen = set()
@@ -390,6 +406,20 @@ def parse_status(payload: Any, status: int = 0) -> CheckinStatus:
     )
 
 
+def jwt_expiry(token: Any) -> float:
+    """JWT exp（秒）；非 JWT 或解析失败返回 0。"""
+    parts = str(token or "").split(".")
+    if len(parts) != 3:
+        return 0
+    try:
+        payload = parts[1] + "=" * (-len(parts[1]) % 4)
+        data = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
+        exp = float(data.get("exp") or 0)
+        return exp if exp > 0 else 0
+    except Exception:
+        return 0
+
+
 class XingchiClient:
     """HTTP client with a replaceable session factory for offline tests."""
 
@@ -408,6 +438,8 @@ class XingchiClient:
         self.proxy = str(proxy or "").strip()
         self.session_factory = session_factory or requests.Session
         self.sleeper = sleeper
+        self._tokens: Dict[str, str] = {}
+        self._refreshed_refresh: Dict[str, str] = {}
 
     def _new_session(self) -> Any:
         session = self.session_factory()
@@ -421,6 +453,55 @@ class XingchiClient:
             session.proxies.update({"http": self.proxy, "https": self.proxy})
         return session
 
+    def _refresh_account(self, account: Account) -> str:
+        """POST /api/v1/auth/refresh 换新会话；失败抛 APIError。"""
+        if not account.refresh:
+            return ""
+        session = self._new_session()
+        try:
+            response = session.request(
+                "POST",
+                self.api_base + REFRESH_PATH,
+                headers={"Accept": "application/json", "Content-Type": "application/json"},
+                json={"refresh_token": self._refreshed_refresh.get(account.token, account.refresh)},
+                timeout=self.timeout,
+                allow_redirects=False,
+            )
+        except requests.RequestException as error:
+            raise APIError(
+                "Xingchi token refresh failed: %s" % sanitize_message(error, account)
+            ) from error
+        finally:
+            session.close()
+        status = int(getattr(response, "status_code", 0) or 0)
+        try:
+            payload = json.loads(
+                getattr(response, "text", ""),
+                parse_float=Decimal,
+                parse_int=int,
+            )
+        except (json.JSONDecodeError, TypeError):
+            payload = None
+        if status != 200 or not isinstance(payload, dict):
+            raise APIError(
+                "Xingchi token refresh failed (HTTP %d)" % status,
+                status=status,
+                code="REFRESH_FAILED",
+            )
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        token = str(
+            data.get("access_token") or data.get("accessToken") or ""
+        ).strip()
+        if not token:
+            raise APIError("Xingchi token refresh returned no access_token")
+        new_refresh = str(
+            data.get("refresh_token") or data.get("refreshToken") or ""
+        ).strip()
+        if new_refresh:
+            self._refreshed_refresh[account.token] = new_refresh
+        self._tokens[account.token] = token
+        return token
+
     def _request(
         self,
         account: Account,
@@ -428,9 +509,27 @@ class XingchiClient:
         path: str = CHECKIN_PATH,
         body: Any = None,
     ) -> Tuple[int, Any]:
+        token = self._tokens.get(account.token, account.token)
+        expiry = jwt_expiry(token)
+        if account.refresh and expiry and expiry <= time.time():
+            token = self._refresh_account(account)
+        status, payload = self._raw_request(account, method, path, body, token)
+        if status == 401 and account.refresh:
+            token = self._refresh_account(account)
+            status, payload = self._raw_request(account, method, path, body, token)
+        return status, payload
+
+    def _raw_request(
+        self,
+        account: Account,
+        method: str,
+        path: str,
+        body: Any,
+        token: str,
+    ) -> Tuple[int, Any]:
         session = self._new_session()
         headers = {
-            "Authorization": "Bearer %s" % account.token,
+            "Authorization": "Bearer %s" % token,
             "Accept": "application/json",
         }
         kwargs: Dict[str, Any] = {

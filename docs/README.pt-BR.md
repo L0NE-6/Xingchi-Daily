@@ -7,7 +7,7 @@
 **Check-in diário do Xingchi AI · múltiplas contas · leitura de estado GET/POST · JSONL**
 
 [简体中文](../README.md) · [English](README.en.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Português (BR)**
-> Versão: **v1.0.0** (2026-11-24)
+> Versão: **v1.2.0** (2026-12-29)
 
 </div>
 

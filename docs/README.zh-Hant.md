@@ -7,7 +7,7 @@
 **星馳 AI 每日簽到 · 多帳號 · GET/POST 狀態回讀 · JSONL**
 
 [简体中文](../README.md) · [English](README.en.md) · **繁體中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Português (BR)](README.pt-BR.md)
-> 版本：**v1.0.0**（2026-11-24）
+> 版本：**v1.2.0**（2026-12-29）
 
 </div>
 

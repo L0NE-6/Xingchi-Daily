@@ -519,5 +519,91 @@ class TaskCenterTests(unittest.TestCase):
             self.assertEqual(row["status"], "SKIPPED")
 
 
+class RefreshTokenTests(unittest.TestCase):
+    def test_parse_accounts_with_refresh_json_and_pipe(self):
+        accounts = MODULE.parse_accounts(
+            json.dumps([{"name": "j", "token": "t1", "refresh_token": "r1"}])
+        )
+        self.assertEqual(accounts[0].refresh, "r1")
+        accounts = MODULE.parse_accounts("主号|t2|r2\n备号|t3")
+        self.assertEqual(accounts[0].refresh, "r2")
+        self.assertEqual(accounts[1].refresh, "")
+
+    def test_jwt_expiry(self):
+        import base64
+
+        payload = base64.urlsafe_b64encode(json.dumps({"exp": 2000000000}).encode()).decode().rstrip("=")
+        token = "a.%s.c" % payload
+        self.assertEqual(MODULE.jwt_expiry(token), 2000000000)
+        self.assertEqual(MODULE.jwt_expiry("not-a-jwt"), 0)
+
+    def test_401_triggers_refresh_and_retries(self):
+        state = {"refreshed": False}
+
+        def handler(method, url, kwargs):
+            path = url.split("https://xingchi.example", 1)[1]
+            if path == "/api/v1/auth/refresh":
+                state["refreshed"] = True
+                return {"code": 0, "data": {"access_token": "new-token", "refresh_token": "new-refresh"}}
+            if path == "/api/v1/user/checkin":
+                auth = kwargs.get("headers", {}).get("Authorization", "")
+                if auth != "Bearer new-token":
+                    return FakeResponse({"code": 401, "message": "expired"}, status=401)
+                return {"code": 0, "data": {"enabled": True, "claimed_today": True, "amount": 1}}
+            return FakeResponse({}, status=404)
+
+        transport = RoutingTransport(handler)
+        client = MODULE.XingchiClient(
+            api_base="https://xingchi.example", wait_seconds=0, session_factory=transport
+        )
+        account = MODULE.Account("测试", "old-token", "rt-1")
+        status, payload, parsed = client.status(account)
+        self.assertTrue(state["refreshed"])
+        self.assertEqual(status, 200)
+        self.assertTrue(parsed.claimed_today)
+        self.assertEqual(client._tokens["old-token"], "new-token")
+        self.assertEqual(client._refreshed_refresh["old-token"], "new-refresh")
+
+    def test_expired_jwt_refreshes_before_request(self):
+        import base64
+
+        old_payload = base64.urlsafe_b64encode(json.dumps({"exp": 1}).encode()).decode().rstrip("=")
+        old_token = "a.%s.c" % old_payload
+        calls = []
+
+        def handler(method, url, kwargs):
+            path = url.split("https://xingchi.example", 1)[1]
+            calls.append((method, path, kwargs.get("headers", {}).get("Authorization")))
+            if path == "/api/v1/auth/refresh":
+                return {"code": 0, "data": {"access_token": "fresh-token"}}
+            if path == "/api/v1/user/checkin":
+                return {"code": 0, "data": {"enabled": True, "claimed_today": False, "amount": 2}}
+            return FakeResponse({}, status=404)
+
+        client = MODULE.XingchiClient(
+            api_base="https://xingchi.example",
+            wait_seconds=0,
+            session_factory=RoutingTransport(handler),
+        )
+        status, payload, parsed = client.status(MODULE.Account("测试", old_token, "rt-1"))
+        self.assertEqual(status, 200)
+        self.assertEqual(calls[0][1], "/api/v1/auth/refresh")
+        self.assertEqual(calls[1][2], "Bearer fresh-token")
+
+    def test_no_refresh_token_returns_401(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/api/v1/user/checkin"):
+                return FakeResponse({"code": 401}, status=401)
+            return FakeResponse({}, status=404)
+
+        client = MODULE.XingchiClient(
+            api_base="https://xingchi.example",
+            wait_seconds=0,
+            session_factory=RoutingTransport(handler),
+        )
+        with self.assertRaises(MODULE.SessionExpired):
+            client.status(MODULE.Account("测试", "old-token"))
+
+
 if __name__ == "__main__":
     unittest.main()

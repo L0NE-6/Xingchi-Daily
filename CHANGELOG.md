@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.0 - 2026-12-29
+
+- 新增 refresh token 支持：账号 JSON 读取 `refresh` / `refreshToken` / `refresh_token`，行内支持 `备注|JWT|refresh_token`。
+- JWT 已过期（本地解 `exp`）或接口返回 401 时，调用 `POST /api/v1/auth/refresh`（`{"refresh_token": ...}`）换新会话并重试一次；轮换后的 refresh token 仅本次运行内使用。
+- 新增离线测试：refresh token 解析、JWT 过期判断、401 续期重试、过期前主动续期、无 refresh token 时按 401 处理。
+
 ## v1.1.0 - 2026-12-18
 
 - 任务中心补全：每日签到之外新增转盘抽奖、开盲盒、邀请返利转入余额、福利中心状态查询。

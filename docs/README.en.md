@@ -4,7 +4,7 @@
 
 # 🌟 Xingchi Daily
 [简体中文](../README.md) · **English** · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Português (BR)](README.pt-BR.md)
-> Version: **v1.0.0** (2026-11-24)
+> Version: **v1.2.0** (2026-12-29)
 
 **Xingchi AI daily check-in · multi-account · GET/POST status readback · JSONL**
 

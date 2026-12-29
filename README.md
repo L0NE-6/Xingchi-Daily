@@ -6,7 +6,7 @@
 
 **星驰 AI 每日签到 · 多账号 · GET/POST 状态回读 · JSONL 结果**
 
-> 当前版本：**v1.1.0**（2026-12-18） · 每日签到 + 任务中心（转盘抽奖 / 开盲盒 / 邀请返利转入 / 福利状态）
+> 当前版本：**v1.2.0**（2026-12-29） · 每日签到 + 任务中心 + refresh token 自动续期
 
 [简体中文](README.md) · [English](docs/README.en.md) · [繁體中文](docs/README.zh-Hant.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Português (BR)](docs/README.pt-BR.md)
 
@@ -58,6 +58,7 @@
 ### 覆盖范围
 
 - `XINGCHI_TOKENS`、`XINGCHI_TOKEN`、JSON 账号和账号文件。
+- 账号可带 `refresh` / `refreshToken` / `refresh_token`（JSON 字段或行内第三段 `备注|JWT|refresh_token`）：JWT 已过期或接口返回 401 时调用 `POST /api/v1/auth/refresh` 换新会话并重试一次；轮换后的 refresh token 仅在本次运行内使用。
 - `--query` 只读状态，不发送签到请求。
 - `enabled=false` 中性返回 `INACTIVE`。
 - `CHECKIN_ALREADY_CLAIMED` / 409 在回读确认后返回 `ALREADY`。
@@ -128,7 +129,7 @@ POST 不带请求体。提交后必须重新读取状态，只有 `claimed_today
 
 | 变量 | 必填 | 说明 |
 | :--- | :---: | :--- |
-| `XINGCHI_TOKENS` | 二选一 | 多账号，每行 `备注\|JWT`。 |
+| `XINGCHI_TOKENS` | 二选一 | 多账号，每行 `备注\|JWT` 或 `备注\|JWT\|refresh_token`。 |
 | `XINGCHI_TOKEN` | 二选一 | 单账号 JWT。 |
 | `XINGCHI_ACCOUNT_FILE` | 否 | 账号文件路径。 |
 | `XINGCHI_API_BASE` | 否 | API 根地址，默认 `https://api.xingchiapi.com`。 |
@@ -317,7 +318,7 @@ Xingchi-Daily/
 
 ## 📦 版本与发布
 
-- 当前清单版本：`v1.1.0`，日期 `2026-12-18`。
+- 当前清单版本：`v1.2.0`，日期 `2026-12-29`。
 - 脚本版本与 `xingchi_daily.py` 内的 `VERSION` 保持一致。
 - 更新记录见 [CHANGELOG.md](CHANGELOG.md)，下载入口见 [Releases](https://github.com/L0NE-6/Xingchi-Daily/releases)。
 - Release 徽标由 GitHub 实时生成；如果页面尚未创建对应 Release，以 `CHANGELOG.md` 和仓库提交为准。
